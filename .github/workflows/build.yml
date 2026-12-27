@@ -3,9 +3,15 @@ name: GamerDecor Build
 
 on:
   push:
-    branches: [main, master]
+    branches:
+      - main
+      - master
+
   pull_request:
-    branches: [main, master]
+    branches:
+      - main
+      - master
+
   workflow_dispatch:
 
 permissions:
@@ -26,16 +32,18 @@ jobs:
           distribution: temurin
           java-version: 17
 
-                - name: Give permission to Gradle
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Check Gradle project
         run: |
-          if [ -f gradlew ]; then
-            chmod +x gradlew
-          else
-            echo "Le fichier gradlew est absent du dépôt."
+          if [ ! -f build.gradle ] && [ ! -f build.gradle.kts ]; then
+            echo "ERREUR : fichier build.gradle introuvable."
+            exit 1
           fi
-        
+
       - name: Build mod
-        run: ./gradlew build --no-daemon
+        run: gradle build --no-daemon
 
       - name: Upload mod JAR
         uses: actions/upload-artifact@v4
