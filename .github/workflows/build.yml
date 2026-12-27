@@ -26,14 +26,14 @@ jobs:
           distribution: temurin
           java-version: 17
 
-          - name: Give permission to Gradle
+                - name: Give permission to Gradle
         run: |
           if [ -f gradlew ]; then
             chmod +x gradlew
           else
             echo "Le fichier gradlew est absent du dépôt."
           fi
-
+        
       - name: Build mod
         run: ./gradlew build --no-daemon
 
