@@ -21,17 +21,33 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - name: Download Forge MDK 1.20.1
+        run: |
+          curl -L -o mdk.zip "https://maven.minecraftforge.net/net/minecraftforge/forge/1.20.1-47.3.0/forge-1.20.1-47.3.0-mdk.zip"
+          unzip -q mdk.zip -d mdk
+
+      - name: Inject mod source
+        run: |
+          rm -rf mdk/src/main/java/*
+          rm -rf mdk/src/main/resources/*
+          
+          unzip -q gamerdecor_source_v2.4.zip -d extracted
+          
+          cp -r extracted/gamerdecor_src/src/main/java/* mdk/src/main/java/
+          cp -r extracted/gamerdecor_src/src/main/resources/* mdk/src/main/resources/
+          
+          echo "=== Fichiers injectés ==="
+          find mdk/src -type f | head -50
 
       - name: Make gradlew executable
-        run: chmod +x ./gradlew
+        run: chmod +x mdk/gradlew
 
-      - name: Build with Gradle
+      - name: Build
+        working-directory: mdk
         run: ./gradlew build --no-daemon
 
-      - name: Upload build artifacts
+      - name: Upload jar
         uses: actions/upload-artifact@v4
         with:
           name: gamerdecor-jar
-          path: build/libs/*.jar
+          path: mdk/build/libs/*.jar
