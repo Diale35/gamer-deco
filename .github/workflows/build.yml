@@ -12,9 +12,6 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Show files
-        run: ls -la
-
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -30,9 +27,9 @@ jobs:
         run: |
           rm -rf mdk/src/main/java/*
           rm -rf mdk/src/main/resources/*
-          unzip -q gamerdecor_source_v2.4.zip -d extracted
-          cp -r extracted/gamerdecor_src/src/main/java/* mdk/src/main/java/
-          cp -r extracted/gamerdecor_src/src/main/resources/* mdk/src/main/resources/
+          cp -r src/main/java/* mdk/src/main/java/
+          cp -r src/main/resources/* mdk/src/main/resources/
+          echo "=== Fichiers injectés ==="
           find mdk/src -type f | head -40
 
       - name: Make gradlew executable
