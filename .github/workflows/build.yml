@@ -1,122 +1,37 @@
-package com.gamerdecor.client;
+name: Build GamerDecor
 
-import com.gamerdecor.network.PhoneNetwork;
-import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.components.EditBox;
-import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.multiplayer.PlayerInfo;
-import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.Style;
-import net.minecraft.util.FormattedCharSequence;
-import net.minecraft.world.InteractionHand;
-import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.phys.Vec3;
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
 
-import java.util.ArrayList;
-import java.util.List;
+jobs:
+  build:
+    runs-on: ubuntu-latest
 
-public class PhoneScreen extends Screen {
-    private static final int W = 160;
-    private static final int H = 230;
-    private static final int PER_PAGE = 6;
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-    private final InteractionHand hand;
-    private Page page;
-    private String peer = "";
-    private EditBox input;
-    private Component error = Component.empty();
-    private int contactPage;
-    private int mapPage;
-    private int left;
-    private int top;
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
 
-    public PhoneScreen(InteractionHand hand) {
-        super(Component.translatable("item.gamerdecor.phone"));
-        this.hand = hand;
-        this.page = null;
-    }
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
 
-    private String pin() {
-        ItemStack stack = this.minecraft.player.getItemInHand(this.hand);
-        return stack.hasTag() ? stack.getTag().getString("Pin") : "";
-    }
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
 
-    private void go(Page next) {
-        this.page = next;
-        this.error = Component.empty();
-        this.rebuildWidgets();
-    }
+      - name: Build with Gradle
+        run: ./gradlew build --no-daemon
 
-    private void button(String key, int x, int y, int w, Runnable action) {
-        this.addRenderableWidget(Button.builder(Component.translatable(key), b -> action.run())
-                .bounds(x, y, w, 20).build());
-    }
-
-    private EditBox box(int y, int max, boolean secret) {
-        EditBox box = new EditBox(this.font, this.left + 12, y, 136, 18, Component.empty());
-        box.setMaxLength(max);
-        box.setEditable(true);
-        if (secret) {
-            box.setFilter(value -> value.matches("\\d{0,4}"));
-            box.setFormatter((value, start) ->
-                    FormattedCharSequence.forward("*".repeat(value.length()), Style.EMPTY));
-        }
-        this.addRenderableWidget(box);
-        // === CORRECTION FOCUS (le problème de saisie) ===
-        this.setInitialFocus(box);
-        box.setFocused(true);
-        this.setFocused(box);
-        return box;
-    }
-
-    @Override
-    protected void init() {
-        this.left = (this.width - W) / 2;
-        this.top = Math.max(4, (this.height - H) / 2);
-
-        if (this.page == null) {
-            this.page = this.pin().isEmpty() ? Page.HOME : Page.LOCK;
-        }
-
-        String typed = this.input == null ? "" : this.input.getValue();
-        this.input = null;
-        int bottom = this.top + H - 30;
-
-        if (this.page == Page.LOCK) {
-            this.input = this.box(this.top + 100, 4, true);
-            this.input.setValue(typed);
-            this.button("phone.gamerdecor.unlock", this.left + 30, this.top + 130, 100, this::unlock);
-        } else if (this.page == Page.HOME) {
-            this.button("phone.gamerdecor.messages", this.left + 16, this.top + 88, 128, () -> this.go(Page.CONTACTS));
-            this.button("phone.gamerdecor.map", this.left + 16, this.top + 112, 128, () -> this.go(Page.MAP));
-            this.button("phone.gamerdecor.security", this.left + 16, this.top + 136, 128, () -> this.go(Page.SETTINGS));
-            this.button("phone.gamerdecor.close", this.left + 40, bottom, 80, this::onClose);
-        } else if (this.page == Page.CONTACTS) {
-            List<String> names = this.contacts();
-            int pages = Math.max(1, (names.size() + PER_PAGE - 1) / PER_PAGE);
-            this.contactPage = Math.min(this.contactPage, pages - 1);
-            int first = this.contactPage * PER_PAGE;
-            for (int i = first; i < Math.min(names.size(), first + PER_PAGE); i++) {
-                String name = names.get(i);
-                String label = PhoneClient.UNREAD.contains(name) ? "● " + name : name;
-                final String target = name;
-                this.addRenderableWidget(Button.builder(Component.literal(label), b -> {
-                    this.peer = target;
-                    PhoneClient.UNREAD.remove(target);
-                    this.go(Page.CHAT);
-                }).bounds(this.left + 12, this.top + 40 + (i - first) * 22, 136, 20).build());
-            }
-            if (pages > 1) {
-                this.button("phone.gamerdecor.next", this.left + 84, bottom, 64, () -> {
-                    this.contactPage = (this.contactPage + 1) % pages;
-                    this.rebuildWidgets();
-                });
-            }
-            this.button("phone.gamerdecor.back", this.left + 12, bottom, 64, () -> this.go(Page.HOME));
-        } else if (this.page == Page.CHAT) {
-            this.input = this.box(this.top + H - 54, 120, false);
-            this.input.setValue(typed);
-            this.button("phone.gamerdecor.back", this.left + 12, bottom, 64, () -> {
-                this.input = 
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: gamerdecor-jar
+          path: build/libs/*.jar
