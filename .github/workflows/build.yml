@@ -1,317 +1,49 @@
-package com.gamerdecor.client;
+name: Build GamerDecor
 
-import com.gamerdecor.network.PhoneNetwork;
-import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.components.EditBox;
-import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.multiplayer.PlayerInfo;
-import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.Style;
-import net.minecraft.util.FormattedCharSequence;
-import net.minecraft.world.InteractionHand;
-import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.phys.Vec3;
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
 
-import java.util.ArrayList;
-import java.util.List;
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-public class PhoneScreen extends Screen {
-    private static final int W = 160;
-    private static final int H = 230;
-    private static final int PER_PAGE = 6;
+      - name: Show files
+        run: ls -la
 
-    private final InteractionHand hand;
-    private Page page;
-    private String peer = "";
-    private EditBox input;
-    private Component error = Component.empty();
-    private int contactPage;
-    private int mapPage;
-    private int left;
-    private int top;
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
 
-    public PhoneScreen(InteractionHand hand) {
-        super(Component.translatable("item.gamerdecor.phone"));
-        this.hand = hand;
-        this.page = null;
-    }
+      - name: Download Forge MDK
+        run: |
+          curl -L -o mdk.zip "https://maven.minecraftforge.net/net/minecraftforge/forge/1.20.1-47.3.0/forge-1.20.1-47.3.0-mdk.zip"
+          unzip -q mdk.zip -d mdk
 
-    private String pin() {
-        ItemStack stack = this.minecraft.player.getItemInHand(this.hand);
-        return stack.hasTag() ? stack.getTag().getString("Pin") : "";
-    }
+      - name: Inject mod source
+        run: |
+          rm -rf mdk/src/main/java/*
+          rm -rf mdk/src/main/resources/*
+          unzip -q gamerdecor_source_v2.4.zip -d extracted
+          cp -r extracted/gamerdecor_src/src/main/java/* mdk/src/main/java/
+          cp -r extracted/gamerdecor_src/src/main/resources/* mdk/src/main/resources/
+          find mdk/src -type f | head -40
 
-    private void go(Page next) {
-        this.page = next;
-        this.error = Component.empty();
-        this.rebuildWidgets();
-    }
+      - name: Make gradlew executable
+        run: chmod +x mdk/gradlew
 
-    private void button(String key, int x, int y, int w, Runnable action) {
-        this.addRenderableWidget(Button.builder(Component.translatable(key), b -> action.run())
-                .bounds(x, y, w, 20).build());
-    }
+      - name: Build
+        working-directory: mdk
+        run: ./gradlew build --no-daemon
 
-    private EditBox box(int y, int max, boolean secret) {
-        EditBox box = new EditBox(this.font, this.left + 12, y, 136, 18, Component.empty());
-        box.setMaxLength(max);
-        box.setEditable(true);
-        if (secret) {
-            box.setFilter(value -> value.matches("\\d{0,4}"));
-            box.setFormatter((value, start) ->
-                    FormattedCharSequence.forward("*".repeat(value.length()), Style.EMPTY));
-        }
-        this.addRenderableWidget(box);
-        // === CORRECTION FOCUS (le problème de saisie) ===
-        this.setInitialFocus(box);
-        box.setFocused(true);
-        this.setFocused(box);
-        return box;
-    }
-
-    @Override
-    protected void init() {
-        this.left = (this.width - W) / 2;
-        this.top = Math.max(4, (this.height - H) / 2);
-
-        if (this.page == null) {
-            this.page = this.pin().isEmpty() ? Page.HOME : Page.LOCK;
-        }
-
-        String typed = this.input == null ? "" : this.input.getValue();
-        this.input = null;
-        int bottom = this.top + H - 30;
-
-        if (this.page == Page.LOCK) {
-            this.input = this.box(this.top + 100, 4, true);
-            this.input.setValue(typed);
-            this.button("phone.gamerdecor.unlock", this.left + 30, this.top + 130, 100, this::unlock);
-        } else if (this.page == Page.HOME) {
-            this.button("phone.gamerdecor.messages", this.left + 16, this.top + 88, 128, () -> this.go(Page.CONTACTS));
-            this.button("phone.gamerdecor.map", this.left + 16, this.top + 112, 128, () -> this.go(Page.MAP));
-            this.button("phone.gamerdecor.security", this.left + 16, this.top + 136, 128, () -> this.go(Page.SETTINGS));
-            this.button("phone.gamerdecor.close", this.left + 40, bottom, 80, this::onClose);
-        } else if (this.page == Page.CONTACTS) {
-            List<String> names = this.contacts();
-            int pages = Math.max(1, (names.size() + PER_PAGE - 1) / PER_PAGE);
-            this.contactPage = Math.min(this.contactPage, pages - 1);
-            int first = this.contactPage * PER_PAGE;
-            for (int i = first; i < Math.min(names.size(), first + PER_PAGE); i++) {
-                String name = names.get(i);
-                String label = PhoneClient.UNREAD.contains(name) ? "● " + name : name;
-                final String target = name;
-                this.addRenderableWidget(Button.builder(Component.literal(label), b -> {
-                    this.peer = target;
-                    PhoneClient.UNREAD.remove(target);
-                    this.go(Page.CHAT);
-                }).bounds(this.left + 12, this.top + 40 + (i - first) * 22, 136, 20).build());
-            }
-            if (pages > 1) {
-                this.button("phone.gamerdecor.next", this.left + 84, bottom, 64, () -> {
-                    this.contactPage = (this.contactPage + 1) % pages;
-                    this.rebuildWidgets();
-                });
-            }
-            this.button("phone.gamerdecor.back", this.left + 12, bottom, 64, () -> this.go(Page.HOME));
-        } else if (this.page == Page.CHAT) {
-            this.input = this.box(this.top + H - 54, 120, false);
-            this.input.setValue(typed);
-            this.button("phone.gamerdecor.back", this.left + 12, bottom, 64, () -> {
-                this.input = null;
-                this.go(Page.CONTACTS);
-            });
-            this.button("phone.gamerdecor.send", this.left + 84, bottom, 64, this::send);
-        } else if (this.page == Page.MAP) {
-            List<MapEntry> entries = this.mapEntries();
-            int pages = Math.max(1, (entries.size() + PER_PAGE - 1) / PER_PAGE);
-            this.mapPage = Math.min(this.mapPage, pages - 1);
-            int first = this.mapPage * PER_PAGE;
-            for (int i = first; i < Math.min(entries.size(), first + PER_PAGE); i++) {
-                MapEntry e = entries.get(i);
-                this.addRenderableWidget(Button.builder(Component.literal(e.label), b -> {})
-                        .bounds(this.left + 8, this.top + 40 + (i - first) * 22, 144, 20).build());
-            }
-            if (pages > 1) {
-                this.button("phone.gamerdecor.next", this.left + 84, bottom, 64, () -> {
-                    this.mapPage = (this.mapPage + 1) % pages;
-                    this.rebuildWidgets();
-                });
-            }
-            this.button("phone.gamerdecor.back", this.left + 12, bottom, 64, () -> this.go(Page.HOME));
-        } else { // SETTINGS
-            this.input = this.box(this.top + 90, 4, true);
-            this.input.setValue(typed);
-            this.button("phone.gamerdecor.save", this.left + 20, this.top + 118, 120,
-                    () -> this.setPin(this.input.getValue()));
-            this.button("phone.gamerdecor.remove", this.left + 20, this.top + 142, 120,
-                    () -> this.setPin(""));
-            this.button("phone.gamerdecor.back", this.left + 40, bottom, 80, () -> this.go(Page.HOME));
-        }
-    }
-
-    private List<String> contacts() {
-        List<String> names = new ArrayList<>();
-        String self = this.minecraft.player.getGameProfile().getName();
-        if (this.minecraft.getConnection() != null) {
-            for (PlayerInfo info : this.minecraft.getConnection().getOnlinePlayers()) {
-                String name = info.getProfile().getName();
-                if (!name.equals(self)) names.add(name);
-            }
-        }
-        names.sort(String.CASE_INSENSITIVE_ORDER);
-        return names;
-    }
-
-    private List<MapEntry> mapEntries() {
-        List<MapEntry> list = new ArrayList<>();
-        if (this.minecraft.level == null || this.minecraft.player == null) return list;
-
-        String self = this.minecraft.player.getGameProfile().getName();
-        Vec3 me = this.minecraft.player.position();
-
-        for (Player other : this.minecraft.level.players()) {
-            if (other == this.minecraft.player) continue;
-            String name = other.getGameProfile().getName();
-            double dx = other.getX() - me.x;
-            double dz = other.getZ() - me.z;
-            double dist = Math.sqrt(dx * dx + dz * dz);
-            String label = String.format("%s  %.0f m  (%.0f, %.0f)", name, dist, other.getX(), other.getZ());
-            list.add(new MapEntry(name, label));
-        }
-
-        if (this.minecraft.getConnection() != null) {
-            for (PlayerInfo info : this.minecraft.getConnection().getOnlinePlayers()) {
-                String name = info.getProfile().getName();
-                if (name.equals(self)) continue;
-                boolean already = list.stream().anyMatch(e -> e.name.equals(name));
-                if (!already) {
-                    list.add(new MapEntry(name, name + "  (hors portée)"));
-                }
-            }
-        }
-
-        list.sort((a, b) -> a.name.compareToIgnoreCase(b.name));
-        return list;
-    }
-
-    private void unlock() {
-        if (this.input != null && this.input.getValue().equals(this.pin())) {
-            this.input = null;
-            this.go(Page.HOME);
-        } else {
-            if (this.input != null) this.input.setValue("");
-            this.error = Component.translatable("phone.gamerdecor.wrong");
-        }
-    }
-
-    private void setPin(String value) {
-        if (!value.isEmpty() && value.length() != 4) {
-            this.error = Component.translatable("phone.gamerdecor.four");
-            return;
-        }
-        PhoneNetwork.CHANNEL.sendToServer(new PhoneNetwork.SetPin(this.hand, this.pin(), value));
-        this.input = null;
-        this.go(Page.HOME);
-    }
-
-    private void send() {
-        if (this.input != null && !this.input.getValue().trim().isEmpty()) {
-            PhoneNetwork.CHANNEL.sendToServer(new PhoneNetwork.Send(this.peer, this.input.getValue().trim()));
-            this.input.setValue("");
-        }
-    }
-
-    @Override
-    public boolean keyPressed(int key, int scanCode, int modifiers) {
-        if (key == 257 || key == 335) {
-            if (this.page == Page.CHAT) { this.send(); return true; }
-            if (this.page == Page.LOCK) { this.unlock(); return true; }
-            if (this.page == Page.SETTINGS && this.input != null) {
-                this.setPin(this.input.getValue());
-                return true;
-            }
-        }
-        return super.keyPressed(key, scanCode, modifiers);
-    }
-
-    @Override
-    public void tick() {
-        if (this.input != null) this.input.tick();
-    }
-
-    @Override
-    public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-        this.renderBackground(g);
-        g.fill(this.left - 5, this.top - 3, this.left + W + 5, this.top + H + 3, 0xFF050505);
-        g.fill(this.left, this.top, this.left + W, this.top + H, 0xFF1A1A2E);
-
-        int center = this.left + W / 2;
-
-        if (this.page == Page.LOCK) {
-            g.drawCenteredString(this.font, Component.translatable("phone.gamerdecor.locked"), center, this.top + 60, 0xFFFFFF);
-        } else if (this.page == Page.HOME) {
-            g.drawCenteredString(this.font, Component.translatable("item.gamerdecor.phone"), center, this.top + 30, 0xFFFFFF);
-            if (!PhoneClient.UNREAD.isEmpty()) {
-                g.drawCenteredString(this.font,
-                        Component.translatable("phone.gamerdecor.unread", PhoneClient.UNREAD.size()),
-                        center, this.top + 60, 0xFFD700);
-            }
-        } else if (this.page == Page.CONTACTS) {
-            g.drawCenteredString(this.font, Component.translatable("phone.gamerdecor.messages"), center, this.top + 18, 0xFFFFFF);
-            if (this.contacts().isEmpty()) {
-                g.drawCenteredString(this.font, Component.translatable("phone.gamerdecor.nobody"), center, this.top + 100, 0xAAAAAA);
-            }
-        } else if (this.page == Page.CHAT) {
-            g.drawCenteredString(this.font, this.peer, center, this.top + 14, 0xFFFFFF);
-            this.drawChat(g);
-            PhoneClient.UNREAD.remove(this.peer);
-        } else if (this.page == Page.MAP) {
-            g.drawCenteredString(this.font, Component.translatable("phone.gamerdecor.map"), center, this.top + 18, 0xFFFFFF);
-            if (this.mapEntries().isEmpty()) {
-                g.drawCenteredString(this.font, Component.translatable("phone.gamerdecor.nobody"), center, this.top + 100, 0xAAAAAA);
-            }
-        } else {
-            g.drawCenteredString(this.font, Component.translatable("phone.gamerdecor.security"), center, this.top + 40, 0xFFFFFF);
-            g.drawCenteredString(this.font, Component.translatable("phone.gamerdecor.new_code"), center, this.top + 70, 0xC8C8FF);
-        }
-
-        g.drawCenteredString(this.font, this.error, center, this.top + H - 46, 0xFF6060);
-        super.render(g, mouseX, mouseY, partialTick);
-    }
-
-    private void drawChat(GuiGraphics g) {
-        List<PhoneClient.Line> chat = PhoneClient.CHATS.getOrDefault(this.peer, List.of());
-        int y = this.top + H - 60;
-        for (int i = chat.size() - 1; i >= 0; i--) {
-            PhoneClient.Line line = chat.get(i);
-            List<FormattedCharSequence> rows = this.font.split(Component.literal(line.text()), 110);
-            int height = rows.size() * 10 + 4;
-            y -= height;
-            if (y < this.top + 30) return;
-
-            int bubble = 0;
-            for (FormattedCharSequence row : rows) {
-                bubble = Math.max(bubble, this.font.width(row));
-            }
-            int x = line.outgoing() ? this.left + W - 14 - bubble : this.left + 14;
-            g.fill(x - 4, y, x + bubble + 4, y + height - 2, line.outgoing() ? 0xFF2F6B2F : 0xFF3A3A5A);
-            for (int r = 0; r < rows.size(); r++) {
-                g.drawString(this.font, rows.get(r), x, y + 2 + r * 10, 0xFFFFFF);
-            }
-            y -= 2;
-        }
-    }
-
-    @Override
-    public boolean isPauseScreen() {
-        return false;
-    }
-
-    private enum Page {
-        LOCK, HOME, CONTACTS, CHAT, SETTINGS, MAP
-    }
-
-    private record MapEntry(String name, String label) {}
-}
+      - name: Upload jar
+        uses: actions/upload-artifact@v4
+        with:
+          name: gamerdecor-jar
+          path: mdk/build/libs/*.jar
